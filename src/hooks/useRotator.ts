@@ -1,27 +1,27 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { View } from '../services/api';
+
+const DEFAULT_TIME = 60;
+
+function viewTime(view?: View) {
+  return view?.tiempo || DEFAULT_TIME;
+}
 
 export function useRotator(views: View[]) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  // 0 significa "sin iniciar": se muestra y cuenta como el tiempo completo de la vista
   const [timeLeft, setTimeLeft] = useState(0);
-  const timerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    if (views.length === 0) return;
-    
-    // Al cambiar la vista, reiniciar el tiempo al tiempo configurado o 60s por defecto
-    const initialTime = views[currentIndex]?.tiempo || 60;
-    setTimeLeft(initialTime);
-  }, [currentIndex, views]);
+  // Índice derivado, a salvo de que la lista se reduzca al refrescar datos
+  const safeIndex = views.length > 0 ? Math.min(currentIndex, views.length - 1) : 0;
+  const currentView = views[safeIndex] || null;
 
+  // Actividad del usuario reinicia la cuenta regresiva
   useEffect(() => {
     if (views.length === 0) return;
 
-    const resetTimer = () => {
-      const initialTime = views[currentIndex]?.tiempo || 60;
-      setTimeLeft(initialTime);
-    };
+    const resetTimer = () => setTimeLeft(viewTime(views[safeIndex]));
 
     const handleBlur = () => {
       // Si el usuario hizo clic dentro del iframe, la ventana principal pierde el foco
@@ -31,62 +31,66 @@ export function useRotator(views: View[]) {
     };
 
     window.addEventListener('mousemove', resetTimer);
-    window.addEventListener('keydown', resetTimer);
     window.addEventListener('click', resetTimer);
     window.addEventListener('touchstart', resetTimer);
     window.addEventListener('blur', handleBlur);
 
     return () => {
       window.removeEventListener('mousemove', resetTimer);
-      window.removeEventListener('keydown', resetTimer);
       window.removeEventListener('click', resetTimer);
       window.removeEventListener('touchstart', resetTimer);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [currentIndex, views]);
+  }, [safeIndex, views]);
 
+  // Cuenta regresiva y rotación automática
   useEffect(() => {
-    if (views.length === 0 || isPaused) {
-      if (timerRef.current !== null) {
-        window.clearInterval(timerRef.current);
-      }
-      return;
-    }
+    if (views.length === 0 || isPaused) return;
 
-    timerRef.current = window.setInterval(() => {
+    const id = window.setInterval(() => {
       setTimeLeft((prev) => {
-        if (prev <= 1) {
-          setCurrentIndex((prevIndex) => (prevIndex + 1) % views.length);
-          return 0; // Se reinicia en el otro useEffect
+        const remaining = prev > 0 ? prev : viewTime(views[safeIndex]);
+        if (remaining <= 1) {
+          const nextIdx = (safeIndex + 1) % views.length;
+          setCurrentIndex(nextIdx);
+          return viewTime(views[nextIdx]);
         }
-        return prev - 1;
+        return remaining - 1;
       });
     }, 1000);
 
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearInterval(timerRef.current);
-      }
-    };
-  }, [currentIndex, views, isPaused]);
+    return () => window.clearInterval(id);
+  }, [safeIndex, views, isPaused]);
 
-  const nextView = () => {
-    setCurrentIndex((prev) => (prev + 1) % views.length);
-  };
+  const goToView = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= views.length) return;
+      setCurrentIndex(index);
+      setTimeLeft(viewTime(views[index]));
+    },
+    [views]
+  );
 
-  const prevView = () => {
-    setCurrentIndex((prev) => (prev - 1 + views.length) % views.length);
-  };
+  const nextView = useCallback(() => {
+    if (views.length === 0) return;
+    goToView((safeIndex + 1) % views.length);
+  }, [views.length, safeIndex, goToView]);
 
-  const togglePause = () => setIsPaused(!isPaused);
+  const prevView = useCallback(() => {
+    if (views.length === 0) return;
+    goToView((safeIndex - 1 + views.length) % views.length);
+  }, [views.length, safeIndex, goToView]);
+
+  const togglePause = useCallback(() => setIsPaused((p) => !p), []);
 
   return {
-    currentView: views[currentIndex] || null,
-    currentIndex,
+    currentView,
+    currentIndex: safeIndex,
     isPaused,
-    timeLeft,
+    timeLeft: timeLeft > 0 ? timeLeft : viewTime(currentView ?? undefined),
     nextView,
     prevView,
     togglePause,
+    goToView,
   };
 }
